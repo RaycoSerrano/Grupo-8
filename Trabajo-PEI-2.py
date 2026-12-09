@@ -1,8 +1,8 @@
 import numpy as np
-from numpy import array, ndarray, diag, matmul
+from numpy import array, ndarray, diag, matmul, arange
 from numpy.linalg import norm, cond
-from scipy.linalg import solve
 from numpy import array, zeros, sqrt, dot, linspace, sum as np_sum, cumsum
+import matplotlib.pyplot as plt
 
  # 1. Matriz de acoplamiento del acelerometro 3D y voltajes medidos (mV)
 M_calib = np . array ([[1.05 ,0.02 , -0.01] , [0.01 ,0.98 ,0.03] , [ -0.02 ,0.01 ,1.02]])
@@ -20,277 +20,106 @@ densidades_isa = np . array ([1.225 , 1.167 , 1.112 , 1.058 , 1.007 , 0.957])
 t_tel = np . linspace (0 , 8 , 17)
 x_tel = np . array([0 ,48 ,93 ,137 ,178 ,218 ,256 ,292 ,326 ,359 ,390 ,419 ,448 ,474 ,500 ,524 ,547])
 y_tel = np . array([0 ,85 ,160 ,225 ,280 ,325 ,360 ,385 ,400 ,405 ,400 ,385 ,360 ,325 ,280 ,225 ,160])
-# ****************************************************************************
-#  MISIÓN ÍCARO - Apartado 1: Calibración de la plataforma de lanzamiento
-#  Módulo: calibracion.py
-#
-#  Método numérico: resolución de un sistema lineal de 3x3,  M · a = V
-#
-#  Este módulo contiene solo la parte de cálculo (no usa matplotlib).
-#  La representación gráfica del apartado está en grafica_calibracion.py.
-# ****************************************************************************
-#
-#  Modelo físico
-#  -------------
-#  La sonda lleva un acelerómetro triaxial con un canal por eje (x, y, z).
-#  Cada canal devuelve un voltaje en mV. Por tolerancias de fabricación los
-#  ejes del sensor no son independientes: cada canal recoge, además de la
-#  aceleración de su propio eje, una pequeña parte de la de los otros dos
-#  (acoplamiento). Para el canal i:
-#
-#      V_i = M_ix * a_x + M_iy * a_y + M_iz * a_z        (i = x, y, z)
-#
-#  y, escribiendo a la vez las ecuaciones de los tres canales:
-#
-#      M · a = V
-#
-#      a : aceleración real (a_x, a_y, a_z)    [m/s²]        -> incógnita
-#      V : voltajes medidos en x, y, z          [mV]          -> dato
-#      M : matriz de acoplamiento 3x3           [mV/(m/s²)]   -> dato
-#
-#  - Diagonal de M: sensibilidad de cada canal a su propio eje (~1 mV por m/s²).
-#  - Fuera de la diagonal: acoplamiento entre ejes (entre 0.01 y 0.03).
-#  - Las unidades de M se deducen de la propia ecuación: para que M · a
-#    dé mV con a en m/s², M tiene que ir en mV/(m/s²).
-# ****************************************************************************
-
-
-def datos_calibracion() -> tuple:
-    """
-    Datos brutos del Apartado 1, tal como los da el enunciado.
-
-    Salidas:
-        M_calib  : matriz de acoplamiento del acelerómetro, 3x3 [mV/(m/s²)]
-        V_medido : voltajes medidos en los canales x, y, z [mV]
-    """
-    # dtype=float: todos los elementos se guardan como números reales.
-    M_calib = array([[ 1.05, 0.02, -0.01],
-                     [ 0.01, 0.98,  0.03],
-                     [-0.02, 0.01,  1.02]], dtype=float)
-
-    V_medido = array([15.2, -4.5, 98.1], dtype=float)
-
-    return M_calib, V_medido
-
-
-def resolver_calibracion(M_calib: ndarray, V_medido: ndarray) -> ndarray:
-    """
-    Resuelve el sistema lineal M · a = V.
-
-    Se usa scipy.linalg.solve. Como M es una matriz general, solve la
-    factoriza como M = P·L·U (eliminación de Gauss con pivotaje parcial)
-    y después resuelve dos sistemas triangulares.
-
-    No se calcula la inversa de M: resolver directamente el sistema es más
-    eficiente y acumula menos error de redondeo que hacer inv(M) · V.
-
-    Entradas:
-        M_calib  : matriz de acoplamiento, 3x3 [mV/(m/s²)]
-        V_medido : voltajes medidos [mV]
-    Salida:
-        a : aceleración real (a_x, a_y, a_z) [m/s²]
-    """
-    a = solve(M_calib, V_medido)
-    return a
-
-
-def magnitudes_fisicas(a: ndarray, g0: float = 9.81) -> tuple:
-    """
-    Magnitudes físicas derivadas del vector aceleración.
-
-    Entradas:
-        a  : aceleración real (a_x, a_y, a_z) [m/s²]
-        g0 : gravedad estándar [m/s²], para expresar la aceleración en g
-    Salidas:
-        modulo      : |a| = sqrt(a_x² + a_y² + a_z²) [m/s²]
-        a_en_g      : componentes de a divididas entre g0 (factor de carga) [-]
-        modulo_en_g : |a| dividido entre g0 [-]
-    """
-    modulo = norm(a)
-
-    # Operación vectorizada: divide las tres componentes a la vez.
-    a_en_g = a / g0
-    modulo_en_g = modulo / g0
-
-    return modulo, a_en_g, modulo_en_g
-
-
-def fiabilidad_numerica(M_calib: ndarray, V_medido: ndarray, a: ndarray) -> tuple:
-    """
-    Comprobaciones de la calidad de la solución numérica.
-
-    Residuo = ||M · a - V||
-        Mide cuánto le falta a la solución calculada para cumplir el sistema.
-        Un valor del orden del épsilon de máquina (~1e-15) indica que el
-        sistema se ha resuelto exactamente, salvo el redondeo del ordenador.
-
-    Número de condición = cond(M) = ||M|| · ||M^-1||   (norma 2)
-        Acota cuánto se amplifica un error relativo en los datos al resolver:
-            ||error en a|| / ||a||  <=  cond(M) · ||error en V|| / ||V||
-        cond(M) cercano a 1 : sistema bien condicionado (el ruido de los
-                              voltajes no se amplifica).
-        cond(M) muy grande  : sistema mal condicionado (matriz casi singular).
-
-    Salidas:
-        residuo          : ||M · a - V|| [mV]
-        numero_condicion : cond(M) [-]
-    """
-    residuo = norm(matmul(M_calib, a) - V_medido)
-    numero_condicion = cond(M_calib)
-
-    return residuo, numero_condicion
-
-
-def efecto_acoplamiento(M_calib: ndarray, V_medido: ndarray, a: ndarray) -> tuple:
-    """
-    Cuantifica el efecto del acoplamiento comparando la solución del sistema
-    con la estimación que se obtendría si se ignorara.
-
-    Ignorando el acoplamiento, cada canal se convertiría a aceleración usando
-    solo su propia sensibilidad (la diagonal de M):   a_i ≈ V_i / M_ii
-
-    Salidas:
-        a_sin_desacoplar : estimación que ignora el acoplamiento [m/s²]
-        error_pct        : error relativo de esa estimación respecto de a [%]
-        voltaje_parasito : mV que recibe cada canal desde los otros dos ejes [mV]
-    """
-    # diag(matriz) extrae la diagonal como vector: (M_xx, M_yy, M_zz).
-    sensibilidad = diag(M_calib)
-
-    # División elemento a elemento (vectorizada, sin bucles).
-    a_sin_desacoplar = V_medido / sensibilidad
-    error_pct = (a_sin_desacoplar - a) / a * 100.0
-
-    # diag(vector) construye una matriz diagonal. Restándola a M queda solo
-    # la parte de acoplamiento (M con la diagonal a cero). Multiplicada por a
-    # da los mV que cada canal recibe de los otros dos ejes.
-    M_acoplamiento = M_calib - diag(sensibilidad)
-    voltaje_parasito = matmul(M_acoplamiento, a)
-
-    return a_sin_desacoplar, error_pct, voltaje_parasito
-
-
-def calcular_apartado1() -> dict:
-    """
-    Ejecuta el Apartado 1 completo: datos -> resolución -> análisis.
-
-    Salida:
-        diccionario con todos los resultados. Lo usan imprimir_apartado1
-        (informe por consola) y grafica_calibracion.dibujar_apartado1 (GUI).
-    """
-    M_calib, V_medido = datos_calibracion()
-    a = resolver_calibracion(M_calib, V_medido)
-
-    modulo, a_en_g, modulo_en_g = magnitudes_fisicas(a)
-    residuo, numero_condicion = fiabilidad_numerica(M_calib, V_medido, a)
-    a_sin_desacoplar, error_pct, voltaje_parasito = efecto_acoplamiento(M_calib, V_medido, a)
-
-    return {
-        "M_calib": M_calib,
-        "V_medido": V_medido,
-        "a": a,
-        "modulo": modulo,
-        "a_en_g": a_en_g,
-        "modulo_en_g": modulo_en_g,
-        "residuo": residuo,
-        "numero_condicion": numero_condicion,
-        "a_sin_desacoplar": a_sin_desacoplar,
-        "error_pct": error_pct,
-        "voltaje_parasito": voltaje_parasito,
-    }
-
-
-def imprimir_apartado1(resultados: dict) -> None:
-    """
-    Imprime cada resultado con sus unidades y una frase que interpreta su
-    sentido físico.
-
-    Validación del orden de magnitud:
-      - La diagonal de M vale casi 1 mV/(m/s²) y el acoplamiento es pequeño,
-        así que cada a_i debe tener un valor numérico parecido a V_i
-        (15.2 -> 15.5, -4.5 -> -7.7, 98.1 -> 96.6). Se cumple, aunque en el
-        eje y la diferencia es grande: es el efecto del acoplamiento.
-      - |a| ≈ 98 m/s² ≈ 10 g es una aceleración propia de un lanzamiento:
-        muy superior a la de un lanzador tripulado (unos 3-4 g) y del orden
-        de la de un cohete sonda, que puede superar varias decenas de g.
-
-    Entrada:
-        resultados : diccionario devuelto por calcular_apartado1()
-    """
-    M = resultados["M_calib"]
-    a = resultados["a"]
-    a_g = resultados["a_en_g"]
-    a_bruta = resultados["a_sin_desacoplar"]
-    error = resultados["error_pct"]
-    parasito = resultados["voltaje_parasito"]
-
-    print("=" * 74)
-    print(" APARTADO 1 - Calibración del acelerómetro (sistema lineal M·a = V)")
-    print("=" * 74)
-
-    print(" Aceleración real (solución de M·a = V):")
-    print(f"   a_x = {a[0]:9.4f} m/s²   ({a_g[0]:5.2f} g)")
-    print(f"   a_y = {a[1]:9.4f} m/s²   ({a_g[1]:5.2f} g)")
-    print(f"   a_z = {a[2]:9.4f} m/s²   ({a_g[2]:5.2f} g)")
-    print(f"   |a| = {resultados['modulo']:9.4f} m/s²   "
-          f"({resultados['modulo_en_g']:5.2f} g)")
-    print(f" -> La sonda arranca con unos {resultados['modulo_en_g']:.0f} g, "
-          f"propios de un lanzamiento. La aceleración va")
-    print("    casi por completo según el eje z del sensor; a_x y a_y son "
-          "componentes transversales pequeñas.")
-    print()
-
-    print(" Estimación ignorando el acoplamiento (a_i = V_i / M_ii):")
-    print(f"   a_x = {a_bruta[0]:9.4f} m/s²   (error {error[0]:6.1f} %)")
-    print(f"   a_y = {a_bruta[1]:9.4f} m/s²   (error {error[1]:6.1f} %)")
-    print(f"   a_z = {a_bruta[2]:9.4f} m/s²   (error {error[2]:6.1f} %)")
-    print(f" -> El canal y recibe {parasito[1]:.2f} mV de los otros ejes, casi "
-          f"todos del eje z ({M[1, 2]:.2f} x {a[2]:.1f} = {M[1, 2] * a[2]:.2f} mV).")
-    print(f"    Sin resolver el sistema, la componente transversal a_y se "
-          f"subestimaría un {abs(error[1]):.0f} %.")
-    print()
-
-    print(" Fiabilidad de la solución:")
-    print(f"   Residuo ||M·a - V|| = {resultados['residuo']:.2e} mV")
-    print(" -> Del orden del épsilon de máquina: la solución cumple el sistema.")
-    print(f"   cond(M) = {resultados['numero_condicion']:.4f}")
-    print(" -> Sistema bien condicionado: un error relativo del 1 % en los "
-          "voltajes produce como")
-    print(f"    máximo un {resultados['numero_condicion']:.2f} % de error "
-          f"relativo en el vector aceleración.")
-    print("=" * 74)
-
-
-def test_resolver_calibracion() -> bool:
-    """
-    Validación con un caso de solución conocida: se elige una aceleración
-    a_ref, se calculan los voltajes que mediría el sensor, V_ref = M · a_ref,
-    y se comprueba que resolver_calibracion recupera a_ref.
-    """
-    M_calib, _ = datos_calibracion()
-    a_ref = array([10.0, -5.0, 90.0])
-    V_ref = matmul(M_calib, a_ref)
-
-    error = norm(resolver_calibracion(M_calib, V_ref) - a_ref)
-    correcto = error < 1e-10
-
-    print(f" Test de validación: error = {error:.2e} m/s² -> "
-          f"{'CORRECTO' if correcto else 'FALLO'}")
-    return correcto
-
-
-# Solo se ejecuta al lanzar este archivo directamente (python calibracion.py).
-# Cuando main.py hace "import calibracion", este bloque no se ejecuta.
-if __name__ == "__main__":
-
-    resultados = calcular_apartado1()
-    imprimir_apartado1(resultados)
-    test_resolver_calibracion()
-
+def my_matmul(M, v):
+    N = len(v)
+    r = zeros(N)
+    for i in range(N):
+        for j in range(N):
+            r[i] = r[i] + M[i][j] * v[j]
+    return r
 
 def my_norm(v):
     """Norma euclídea de un vector: sqrt(sum(v_i^2))."""
     return np.sqrt(np.dot(v, v))
+
+
+def my_lu(M):
+    N = len(M)
+    U = array(M, dtype=float)
+    L = zeros((N, N))
+    P = list(range(N))
+    for k in range(N):
+        p = k
+        for i in range(k + 1, N):
+            if abs(U[i][k]) > abs(U[p][k]):
+                p = i
+        if p != k:
+            for j in range(N):
+                U[k][j], U[p][j] = U[p][j], U[k][j]
+                L[k][j], L[p][j] = L[p][j], L[k][j]
+            P[k], P[p] = P[p], P[k]
+        L[k][k] = 1
+        for i in range(k + 1, N):
+            L[i][k] = U[i][k] / U[k][k]
+            for j in range(k, N):
+                U[i][j] = U[i][j] - L[i][k] * U[k][j]
+    return L, U, P
+
+
+def my_forward(L, b):
+    N = len(b)
+    y = zeros(N)
+    for i in range(N):
+        s = b[i]
+        for j in range(i):
+            s = s - L[i][j] * y[j]
+        y[i] = s / L[i][i]
+    return y
+
+
+def my_backward(U, y):
+    N = len(y)
+    x = zeros(N)
+    for i in range(N - 1, -1, -1):
+        s = y[i]
+        for j in range(i + 1, N):
+            s = s - U[i][j] * x[j]
+        x[i] = s / U[i][i]
+    return x
+
+
+def my_solve(M, V):
+    L, U, P = my_lu(M)
+    Vp = array([V[P[i]] for i in range(len(V))], dtype=float)
+    return my_backward(U, my_forward(L, Vp))
+
+
+def aceleracion_lanzamiento(M_calib, V_medido):
+    a = my_solve(M_calib, V_medido)
+    residuo = my_norm(my_matmul(M_calib, a) - V_medido)
+    return a, residuo
+
+
+def aceleracion_lanzamiento(M_calib, V_medido):
+    a = my_solve(M_calib, V_medido)
+    residuo = my_norm(my_matmul(M_calib, a) - V_medido)
+    print(f"Aceleracion inicial: a = [{a[0]:.4f}, {a[1]:.4f}, {a[2]:.4f}] m/s^2")
+    print(f"Modulo |a| = {my_norm(a):.2f} m/s^2 = {my_norm(a) / 9.81:.2f} g")
+    print(f"Residuo |M a - V| = {residuo:.1e}")
+    print("El empuje de lanzamiento es casi vertical (eje Z, unas 10 g) y las componentes "
+          "laterales X e Y son pequenas; corregir el acoplamiento cambia sobre todo a_y.")
+    return a
+
+
+def grafica_apartado1(ax, V_medido, a):
+    pos = arange(3)
+    ax.bar(pos - 0.2, V_medido, 0.4, label="V medido [mV]")
+    ax.bar(pos + 0.2, a, 0.4, label="a desacoplada [m/s^2]")
+    ax.set_xticks(pos, ["X", "Y", "Z"])
+    ax.set_ylabel("Valor")
+    ax.set_title("Apartado 1: calibracion del acelerometro (M a = V)")
+    ax.grid(True)
+    ax.legend()
+    ax.text(0.05, 0.75, f"a_x = {a[0]:.4f} m/s^2\na_y = {a[1]:.4f} m/s^2\na_z = {a[2]:.4f} m/s^2\n"
+            f"|a| = {my_norm(a):.2f} m/s^2", transform=ax.transAxes, bbox=dict(facecolor="white"))
+
+if __name__ == "__main__":
+    M_calib = array([[1.05, 0.02, -0.01], [0.01, 0.98, 0.03], [-0.02, 0.01, 1.02]])
+    V_medido = array([15.2, -4.5, 98.1])
+    a = aceleracion_lanzamiento(M_calib, V_medido)
+    fig, ax = plt.subplots()
+    grafica_apartado1(ax, V_medido, a)
+    plt.show()
 
 
 def my_gauss(A, b):
@@ -395,6 +224,7 @@ def grafica_apartado3(ax, altitudes_isa, densidades_isa, h, rho):
     ax.legend()
     ax.text(0.05, 0.05, f"rho({h} m) = {rho:.4f} kg/m^3", transform=ax.transAxes,
             bbox=dict(facecolor="white"))
+
 
 
 # Apartado 4: Cinematica a partir de telemetria (derivacion numerica)
