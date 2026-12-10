@@ -1,21 +1,18 @@
 import importlib.util
 import os
+import sys
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.widgets import RadioButtons, Slider
 
-# Carga todos los datos, funciones, fórmulas, variables y cálculos desde Trabajo-PEI-2.py
-ruta_tp2 = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'Trabajo-PEI-2.py')
-spec = importlib.util.spec_from_file_location('trabajo_pei_2', ruta_tp2)
-tp2 = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(tp2)
+# Carga datos, funciones y cálculos únicamente desde la carpeta Grupo-8-main
+carpeta_actual = os.path.dirname(os.path.abspath(__file__))
+if carpeta_actual not in sys.path:
+    sys.path.insert(0, carpeta_actual)
 
-# Cálculos ejecutados usando las funciones y variables de Trabajo-PEI-2.py
-a_real = tp2.aceleracion_lanzamiento(tp2.M_calib, tp2.V_medido)
-cin = tp2.cinematica_telemetria(tp2.t_tel, tp2.x_tel, tp2.y_tel)
-h_apogeo = float(tp2.y_tel[cin["idx_apogeo"]])
-rho_apogeo = tp2.densidad_apogeo(tp2.altitudes_isa, tp2.densidades_isa, h_apogeo)
-eng = tp2.energia_disipada(cin)
+spec = importlib.util.spec_from_file_location('grupo8_main', os.path.join(carpeta_actual, 'main.py'))
+g8 = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(g8)
 
 # Ventana, botones de selección y barra deslizante
 fig, ax = plt.subplots(figsize=(9, 5))
@@ -44,42 +41,44 @@ def actualizar(_=None):
 
     if vista == '1. Calibración':
         x = np.arange(3)
-        ax.bar(x - 0.15, tp2.V_medido, 0.3, label='Voltaje [mV]')
-        ax.bar(x + 0.15, a_real, 0.3, label=f'a [m/s²] (|a|={tp2.my_norm(a_real):.2f})')
+        ax.bar(x - 0.15, g8.V_medido, 0.3, label='Voltaje [mV]')
+        ax.bar(x + 0.15, g8.a_1, 0.3, label=f'a [m/s²] (|a|={g8.my_norm(g8.a_1):.2f})')
         ax.set(xticks=x, xticklabels=['X', 'Y', 'Z'], xlabel='Eje', ylabel='Magnitud')
 
     elif vista == '2. Túnel':
-        q = np.linspace(tp2.q_tunel.min(), tp2.q_tunel.max(), 100)
-        ax.plot(q, tp2.Cd_A * q, label=f'Cd·A={tp2.Cd_A:.5f}, E={tp2.E:.2f}')
-        ax.scatter(tp2.q_tunel, tp2.F_drag_tunel, label='Datos')
+        q = np.linspace(g8.q_tunel.min(), g8.q_tunel.max(), 100)
+        ax.plot(q, g8.Cd_A * q, label=f'Cd·A={g8.Cd_A:.5f}, E={g8.E:.2f}')
+        ax.scatter(g8.q_tunel, g8.F_drag_tunel, label='Datos')
         ax.set(xlabel='q [Pa]', ylabel='F_D [N]')
 
     elif vista == '3. Atmósfera':
-        hh = np.linspace(tp2.altitudes_isa[0], tp2.altitudes_isa[-1], 200)
-        ax.plot(hh, tp2.my_lagrange_1d(tp2.altitudes_isa, tp2.densidades_isa, hh), label='Lagrange')
-        ax.scatter(tp2.altitudes_isa, tp2.densidades_isa, label='Tabla ISA')
-        ax.scatter([h_apogeo], [rho_apogeo], label=f'Apogeo ({h_apogeo:.0f} m)')
+        hh = np.linspace(g8.altitudes_isa[0], g8.altitudes_isa[-1], 200)
+        ax.plot(hh, g8.my_lagrange_1d(g8.altitudes_isa, g8.densidades_isa, hh), label='Lagrange')
+        ax.scatter(g8.altitudes_isa, g8.densidades_isa, label='Tabla ISA')
+        ax.scatter([g8.h_apogeo], [g8.rho_media], label=f'Apogeo ({g8.h_apogeo:.0f} m)')
         ax.set(xlabel='Altitud [m]', ylabel='Densidad [kg/m³]')
 
     elif vista == '4. Cinemática':
-        ax.plot(cin["t"], cin["v"], label='|v(t)|')
-        ax.plot(cin["t"], cin["vx"], label='vx(t)')
-        ax.plot(cin["t"], cin["vy"], label='vy(t)')
+        ax.plot(g8.t_tel, g8.v_tel, label='|v(t)|')
+        ax.plot(g8.t_tel, g8.vx_tel, label='vx(t)')
+        ax.plot(g8.t_tel, g8.vy_tel, label='vy(t)')
         ax.set(xlabel='Tiempo [s]', ylabel='Velocidad [m/s]')
 
     elif vista == '5. Drag':
-        ax.plot(cin["t"], eng["potencia"], label=f'W_simp={eng["w_simp"]:.2f} J, W_trap={eng["w_trap"]:.2f} J')
+        ax.plot(g8.t_tel, g8.P, label=f'W ({g8.metodo}) = {g8.W:.2f} J')
         ax.set(xlabel='Tiempo [s]', ylabel='Potencia [W]')
 
     elif vista == '6. Impacto':
         k = slider_freno.val
-        t_imp, n_iter = tp2.encontrar_raiz_newton(
-            lambda t_val: tp2.altitud_sonda(t_val, k),
-            lambda t_val: tp2.derivada_altitud_sonda(t_val, k),
-            15, 1e-14, 100
-        )
+        if np.isclose(k, 0.2):
+            y_func = g8.altitud_sonda
+            t_imp, n_iter = g8.t_impacto, g8.num_iter
+        else:
+            y_func = lambda t_val: 400.0 - 35.0 * (t_val - 5.0) - 150.0 * np.exp(-k * (t_val - 5.0))
+            dy_func = lambda t_val: -35.0 + 150.0 * k * np.exp(-k * (t_val - 5.0))
+            t_imp, n_iter = g8.my_newton(y_func, dy_func, 15, 1e-14, 100)
         t = np.linspace(5.0, max(14.0, t_imp + 1.5), 250)
-        ax.plot(t, tp2.altitud_sonda(t, k), label=f'y(t), k={k:.2f}')
+        ax.plot(t, y_func(t), label=f'y(t), k={k:.2f}')
         ax.plot([t[0], t[-1]], [0, 0], label='y = 0')
         ax.scatter([t_imp], [0.0], label=f'Impacto: {t_imp:.4f} s ({n_iter} iter)')
         ax.set(xlabel='Tiempo [s]', ylabel='Altitud [m]')
